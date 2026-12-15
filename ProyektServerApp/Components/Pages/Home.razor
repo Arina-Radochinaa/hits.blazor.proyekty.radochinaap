@@ -1,7 +1,113 @@
 ﻿@page "/"
+@inject AppDbContext Db
+@inject AuthService Auth
+@rendermode InteractiveServer
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Главная — Управление проектами</PageTitle>
 
-<h1>Hello, world!</h1>
+<div class="home-hero">
+    <h1>Система управления проектами</h1>
+    <p class="home-sub">
+        Планируйте проекты, распределяйте задачи, отслеживайте прогресс
+        и работайте в команде в реальном времени.
+    </p>
+    <div class="home-actions">
+        <a class="btn" href="tasks">Доска задач</a>
+        <a class="btn btn-secondary" href="reports">Отчёты</a>
+    </div>
+</div>
 
-Welcome to your new app.
+<div class="card" style="text-align:center; margin-bottom:20px;">
+    <div class="card-header">Прочитай и улыбнись, Мяу!</div>
+    <p style="font-size:15px; font-style:italic; margin:8px 0 0;">@TodayQuote</p>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card"><div class="stat-value">@projectCount</div><div class="stat-label">Проектов</div></div>
+    <div class="stat-card"><div class="stat-value">@inProgressCount</div><div class="stat-label">Задач в работе</div></div>
+    <div class="stat-card"><div class="stat-value">@doneCount</div><div class="stat-label">Завершено</div></div>
+    <div class="stat-card"><div class="stat-value">@avgProgress%</div><div class="stat-label">Средний прогресс</div></div>
+</div>
+
+<h3 style="margin-top:28px;">Прогресс проектов</h3>
+
+@if (!projects.Any())
+{
+    <p class="muted">Проектов пока нет. <a href="projects">Создать первый</a>.</p>
+}
+else
+{
+    <div class="grid">
+        @foreach (var p in projects)
+        {
+            var progress = p.Tasks.Any() ? (int)p.Tasks.Average(t => t.Progress) : 0;
+            <div class="card">
+                <div class="card-header">@p.Name</div>
+                <p class="muted" style="margin-bottom:8px;">@(string.IsNullOrEmpty(p.Description) ? "Без описания" : p.Description)</p>
+                <div class="progress" style="height:10px;">
+                    <div class="progress-bar" style="width:@(progress)%"></div>
+                </div>
+                <div style="display:flex; justify-content:space-between; margin-top:6px;">
+                    <span class="muted" style="font-size:12px;">@p.Status.ToString().Replace("ВРаботе", "В работе")</span>
+                    <span style="font-weight:600; color:var(--accent-dark);">@progress%</span>
+                </div>
+                <div class="muted" style="font-size:12px; margin-top:4px;">
+                    Задач: @p.Tasks.Count · Участников: @p.Participants.Count
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    int projectCount, inProgressCount, doneCount, avgProgress;
+    List<Project> projects = new();
+
+    string[] catQuotes = new[]
+    {
+        "Кот одобряет твой прогресс ^.^",
+        "Не забывай делать перерывы — даже коты спят по 16 часов.",
+        "Мурчание повышает продуктивность на 20%.",
+        "Сегодня отличный день, чтобы закрыть задачу!",
+        "Кот верит в тебя. И в твои дедлайны.",
+        "Главное — не количество задач, а качество мурчания.",
+        "Пусть задачи решаются, а коты мурчат.",
+        "Ты сегодня уже молодец, даже если просто открыл(а) этот сайт.",
+        "Сделай паузу, погладь кота — и снова в бой.",
+        "Кошачья мудрость: если задача сложная, сначала поспи."
+    };
+
+    string TodayQuote => catQuotes[DateTime.Today.DayOfYear % catQuotes.Length];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var allProjects = await Db.Projects
+            .Include(p => p.Tasks)
+            .Include(p => p.Participants)
+            .ToListAsync();
+
+        if (Auth.CurrentUser != null)
+        {
+            if (Auth.IsAdmin)
+            {
+                projects = allProjects;
+            }
+            else
+            {
+                var userId = Auth.CurrentUser.Id;
+                projects = allProjects.Where(p => p.OwnerUserId == userId).ToList();
+            }
+        }
+        else
+        {
+            projects = new();
+        }
+
+        var visibleTasks = projects.SelectMany(p => p.Tasks).ToList();
+
+        projectCount = projects.Count;
+        inProgressCount = visibleTasks.Count(t => t.Status == WorkStatus.ВРаботе);
+        doneCount = visibleTasks.Count(t => t.Status == WorkStatus.Завершена);
+        avgProgress = visibleTasks.Any() ? (int)visibleTasks.Average(t => t.Progress) : 0;
+    }
+}

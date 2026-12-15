@@ -1,23 +1,78 @@
 ﻿@inherits LayoutComponentBase
+@inject AuthService Auth
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@implements IDisposable
 
 <div class="page">
     <div class="sidebar">
         <NavMenu />
     </div>
-
     <main>
-        <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
-        </div>
+        <div class="top-row">
+            <span class="brand">Система управления проектами</span>
 
-        <article class="content px-4">
-            @Body
+            <div style="display:flex; gap:12px; align-items:center; margin-left:auto;">
+                @if (Auth.IsAuthenticated)
+                {
+                    <a href="/profile" class="profile-avatar" title="Профиль">
+                        @if (!string.IsNullOrEmpty(avatarUrl))
+                        {
+                            <img src="@avatarUrl" alt="Фото" style="width:36px; height:36px; border-radius:50%; object-fit:cover;" />
+                        }
+                        else
+                        {
+                            @(Auth.CurrentUser!.Login.Substring(0, 1).ToUpper())
+                        }
+                    </a>
+                }
+                else
+                {
+                    <a class="btn btn-secondary" href="login">Войти</a>
+                    <a class="btn" href="register">Регистрация</a>
+                }
+            </div>
+        </div>
+        <article class="content">
+            <AuthGuard>
+                @Body
+            </AuthGuard>
         </article>
     </main>
 </div>
 
-<div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
-</div>
+@code {
+    string avatarUrl = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        await LoadAvatar();
+    }
+
+    async void OnLocationChanged(object? sender, EventArgs e)
+    {
+        await LoadAvatar();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    async Task LoadAvatar()
+    {
+        if (Auth.CurrentUser == null)
+        {
+            avatarUrl = "";
+            return;
+        }
+
+        try
+        {
+            avatarUrl = await JS.InvokeAsync<string>("localStorage.getItem", $"profile-avatar-{Auth.CurrentUser.Id}") ?? "";
+        }
+        catch { }
+    }
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

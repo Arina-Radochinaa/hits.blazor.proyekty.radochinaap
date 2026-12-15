@@ -1,0 +1,85 @@
+﻿@page "/user/{id:int}"
+@inject AppDbContext Db
+@inject AuthService Auth
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>Профиль пользователя</PageTitle>
+
+<div class="home-hero" style="padding:24px 28px; margin-bottom:20px; position:relative;">
+    <div style="display:flex; align-items:center; gap:12px;">
+        <a href="/chats" title="Назад" style="font-size:28px; font-weight:900; color:var(--accent-dark); text-decoration:none; line-height:1;">←</a>
+        <h1 style="font-size:22px; margin:0;">Профиль пользователя</h1>
+    </div>
+</div>
+
+@if (user == null)
+{
+    <div class="card" style="max-width:520px; margin:0 auto;">
+        <p class="muted">Пользователь не найден.</p>
+    </div>
+}
+else
+{
+    <div class="card" style="max-width:520px; margin:0 auto;">
+        <div style="text-align:center; margin-bottom:16px;">
+            <div class="profile-avatar-large" style="margin:0 auto 10px;">
+                @if (!string.IsNullOrEmpty(avatarUrl))
+                {
+                    <img src="@avatarUrl" alt="Фото" style="width:64px; height:64px; border-radius:50%; object-fit:cover;" />
+                }
+                else
+                {
+                    @(user.Login.Substring(0, 1).ToUpper())
+                }
+            </div>
+            <div style="font-weight:600; font-size:18px;">@user.Login</div>
+            <div class="muted" style="font-size:13px;">
+                @(user.Role == "Admin" ? "Администратор" : "Участник")
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(bio))
+        {
+            <div class="form-label">О себе</div>
+            <p style="margin-bottom:10px;">@bio</p>
+        }
+
+        @if (!string.IsNullOrEmpty(phone))
+        {
+            <div class="form-label">Телефон</div>
+            <p style="margin-bottom:10px;">@phone</p>
+        }
+
+        @if (string.IsNullOrEmpty(bio) && string.IsNullOrEmpty(phone) && string.IsNullOrEmpty(avatarUrl))
+        {
+            <p class="muted">Пользователь пока ничего не рассказал о себе.</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    User? user;
+    string bio = "";
+    string phone = "";
+    string avatarUrl = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        user = await Db.Users.FirstOrDefaultAsync(u => u.Id == Id);
+
+        if (user != null)
+        {
+            try
+            {
+                bio = await JS.InvokeAsync<string>("localStorage.getItem", $"profile-bio-{user.Id}") ?? "";
+                phone = await JS.InvokeAsync<string>("localStorage.getItem", $"profile-phone-{user.Id}") ?? "";
+                avatarUrl = await JS.InvokeAsync<string>("localStorage.getItem", $"profile-avatar-{user.Id}") ?? "";
+            }
+            catch { }
+        }
+    }
+}

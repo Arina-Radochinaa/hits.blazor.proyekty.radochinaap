@@ -1,0 +1,22 @@
+﻿@inject AuthService Auth
+@inject NavigationManager Nav
+@ChildContent
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            var current = Nav.ToBaseRelativePath(Nav.Uri);
+            if (!current.StartsWith("login") &&
+                !current.StartsWith("register") &&
+                !current.StartsWith("about-developer") &&
+                !current.StartsWith("help"))
+            {
+                Nav.NavigateTo("/login");
+            }
+        }
+    }
+}

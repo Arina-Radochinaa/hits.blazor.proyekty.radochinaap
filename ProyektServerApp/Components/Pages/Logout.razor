@@ -1,0 +1,39 @@
+﻿@page "/logout"
+@inject AuthService Auth
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>Выход</PageTitle>
+
+<div style="display:flex; align-items:center; justify-content:center; min-height:60vh;">
+    <div class="card" style="max-width:420px; text-align:center; padding:32px 28px;">
+        <div style="font-size:28px; color:var(--accent-dark); font-weight:700; margin-bottom:8px;">^.^</div>
+        <h3 style="margin-bottom:10px;">Ты правда хочешь выйти?</h3>
+        <p class="muted" style="margin-bottom:24px; font-size:15px;">
+            Не уходи :( <br />
+            Задачи ждут, кот скучает.
+        </p>
+
+        <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+            <button class="btn" @onclick="Stay">
+                Остаться
+            </button>
+            <button class="btn btn-secondary" @onclick="ConfirmLogout">
+                Выйти
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    void Stay()
+    {
+        Nav.NavigateTo("/");
+    }
+
+    void ConfirmLogout()
+    {
+        Auth.Logout();
+        Nav.NavigateTo("/login", forceLoad: true);
+    }
+}

@@ -1,0 +1,415 @@
+﻿@page "/tasks"
+@inject AppDbContext Db
+@inject AuthService Auth
+@inject EventService Events
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+@rendermode InteractiveServer
+
+<PageTitle>Задачи</PageTitle>
+
+@if (showCelebration)
+{
+    <div style="position:fixed; top:0; left:0; right:0; bottom:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.15); z-index:1000; pointer-events:none; animation: celebrationFadeIn 0.5s ease forwards; @(hidingCelebration ? "animation: celebrationFadeOut 0.5s ease forwards;" : "")">
+        <div style="background:#fff; border:2px solid var(--accent); border-radius:20px; padding:20px 24px; text-align:center; box-shadow:0 8px 24px rgba(232,106,154,0.25); animation: celebrationScaleIn 0.5s ease forwards;">
+            <div style="font-size:18px; font-weight:600; color:var(--accent-dark); margin-bottom:10px;">
+                Новая задача создана!
+            </div>
+            <img src="https://media1.tenor.com/m/LeS3f_AB_ckAAAAd/wondering-cat.gif"
+                 alt="Котик" style="width:140px; height:140px; object-fit:cover; border-radius:20px;" />
+        </div>
+    </div>
+}
+
+<div class="kanban-filters">
+    <select @bind="filterAssignee">
+        <option value="0">Все исполнители</option>
+        @foreach (var p in participants)
+        {
+            <option value="@p.Id">@p.FullName</option>
+        }
+    </select>
+    <select @bind="filterPriority">
+        <option value="-1">Все приоритеты</option>
+        <option value="0">Низкий</option>
+        <option value="1">Средний</option>
+        <option value="2">Высокий</option>
+        <option value="3">Критический</option>
+    </select>
+    <span class="muted">Задач: @Filtered.Count()</span>
+</div>
+
+@if (Auth.IsAuthenticated)
+{
+    <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">Новая задача</div>
+        <EditForm Model="@newTask" OnValidSubmit="AddTask">
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                <div class="form-group">
+                    <label class="form-label">Название</label>
+                    <InputText @bind-Value="newTask.Title" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Срок</label>
+                    <InputDate @bind-Value="newTask.DueDate" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Описание</label>
+                    <InputText @bind-Value="newTask.Description" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Исполнитель</label>
+                    <InputSelect @bind-Value="newTask.AssigneeId">
+                        <option value="">— не назначен —</option>
+                        @foreach (var p in participants)
+                        {
+                            <option value="@p.Id">@p.FullName</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Приоритет</label>
+                    <select @bind="selectedPriority" class="form-control" style="width:100%;">
+                        <option value="0">Низкий</option>
+                        <option value="1">Средний</option>
+                        <option value="2">Высокий</option>
+                        <option value="3">Критический</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Проект</label>
+                    <select @bind="selectedProjectId" class="form-control" style="width:100%;">
+                        <option value="">— без проекта —</option>
+                        @foreach (var pr in allProjects)
+                        {
+                            <option value="@pr.Id">@pr.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group" style="grid-column: 1 / -1;">
+                    <label class="form-label">Комментарий (необязательно)</label>
+                    <InputText @bind-Value="newCommentText" placeholder="Например: проверить макет с заказчиком" />
+                </div>
+            </div>
+
+            <button type="submit" class="btn" disabled="@(newTask.AssigneeId == null)">
+                Создать
+            </button>
+
+            @if (newTask.AssigneeId == null)
+            {
+                <span class="muted" style="margin-left:10px; font-size:12px;">
+                    Выберите исполнителя, чтобы создать задачу
+                </span>
+            }
+        </EditForm>
+    </div>
+}
+
+<div class="kanban-board" id="kanban-board">
+    @foreach (var col in columns)
+    {
+        <div class="kanban-col @col.CssClass" data-status="@((int)col.Status)">
+            <div class="kanban-col-header">
+                <span>@col.Title</span>
+                <span class="count">@Filtered.Count(t => t.Status == col.Status)</span>
+            </div>
+
+            @foreach (var t in Filtered.Where(t => t.Status == col.Status))
+            {
+                <div class="kanban-card" draggable="true" data-id="@t.Id">
+                    <div class="kanban-card-title">@t.Title</div>
+                    @if (!string.IsNullOrEmpty(t.Description))
+                    {
+                        <div class="kanban-card-desc">@t.Description</div>
+                    }
+                    <div class="kanban-card-footer">
+                        <span class="badge @PriorityClass(t.Priority)">@t.Priority</span>
+                        <span>
+                            @if (t.Assignee != null)
+                            {
+                                @t.Assignee.FullName
+                            }
+                            @if (t.DueDate.HasValue)
+                            {
+                                <span> · @t.DueDate.Value.ToString("dd.MM")</span>
+                            }
+                        </span>
+                    </div>
+
+                    @if (comments.Any(c => c.TaskItemId == t.Id))
+                    {
+                        <div style="margin-top:8px; border-top:1px solid var(--border); padding-top:6px;">
+                            @foreach (var c in comments.Where(c => c.TaskItemId == t.Id))
+                            {
+                                <div style="font-size:12px; margin-bottom:6px;">
+                                    <b>@c.User?.Login</b>
+                                    <span class="muted"> @c.CreatedAt.ToString("dd.MM HH:mm")</span>
+
+                                    @if (editingCommentId == c.Id)
+                                    {
+                                        <div style="display:flex; gap:4px; margin-top:4px;">
+                                            <input @bind="editingCommentText" style="font-size:12px; padding:2px 6px; flex:1;" />
+                                            <button class="btn-secondary" style="font-size:11px; padding:2px 6px;"
+                                                    @onclick="() => SaveCommentEdit(c)">
+                                                OK
+                                            </button>
+                                            <button class="btn-secondary" style="font-size:11px; padding:2px 6px;"
+                                                    @onclick="CancelCommentEdit">
+                                                ×
+                                            </button>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div>@c.Text</div>
+                                        @if (Auth.CurrentUser != null && Auth.CurrentUser.Id == c.UserId)
+                                        {
+                                            <div style="display:flex; gap:4px; margin-top:4px;">
+                                                <button class="btn-secondary" style="font-size:11px; padding:2px 6px;"
+                                                        @onclick="() => StartCommentEdit(c)">
+                                                    ✎
+                                                </button>
+                                                <button class="btn-secondary" style="font-size:11px; padding:2px 6px;"
+                                                        @onclick="() => DeleteComment(c)">
+                                                    🗑
+                                                </button>
+                                            </div>
+                                        }
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    List<TaskItem> tasks = new();
+    List<Participant> participants = new();
+    List<Project> allProjects = new();
+    List<TaskComment> comments = new();
+    TaskItem newTask = new();
+    string selectedPriority = "1";
+    string selectedProjectId = "";
+    string newCommentText = "";
+    bool showCelebration = false;
+    bool hidingCelebration = false;
+
+    int? editingCommentId = null;
+    string editingCommentText = "";
+
+    string filterAssignee = "0";
+    string filterPriority = "-1";
+
+    DotNetObjectReference<Tasks>? selfRef;
+
+    record KanbanColumn(string Title, WorkStatus Status, string CssClass);
+    List<KanbanColumn> columns = new()
+    {
+        new("Нужно сделать", WorkStatus.Новая, "col-new"),
+        new("В работе", WorkStatus.ВРаботе, "col-work"),
+        new("Готово", WorkStatus.Завершена, "col-done")
+    };
+
+    IEnumerable<TaskItem> Filtered =>
+        tasks.Where(t =>
+            (filterAssignee == "0" || t.AssigneeId.ToString() == filterAssignee) &&
+            (filterPriority == "-1" || ((int)t.Priority).ToString() == filterPriority));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            selfRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("kanbanDrag.init", selfRef, "#kanban-board");
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnDropCard(int taskId, int statusInt)
+    {
+        var task = tasks.FirstOrDefault(t => t.Id == taskId);
+        if (task == null) return;
+
+        var newStatus = (WorkStatus)statusInt;
+        if (task.Status == newStatus) return;
+
+        task.Status = newStatus;
+        if (newStatus == WorkStatus.Завершена) task.Progress = 100;
+
+        await Db.SaveChangesAsync();
+        await Events.Log($"Задача «{task.Title}» → {newStatus}", Auth.CurrentUser?.Login);
+        await Load();
+        StateHasChanged();
+    }
+
+    async Task Load()
+    {
+        var allTasks = await Db.Tasks
+            .Include(t => t.Project)
+            .Include(t => t.Assignee)
+            .ToListAsync();
+
+        if (Auth.CurrentUser != null)
+        {
+            if (Auth.IsAdmin)
+            {
+                tasks = allTasks;
+            }
+            else
+            {
+                var userId = Auth.CurrentUser.Id;
+                tasks = allTasks.Where(t =>
+                    t.Project != null && t.Project.OwnerUserId == userId
+                ).ToList();
+            }
+        }
+        else
+        {
+            tasks = new();
+        }
+
+        if (Auth.CurrentUser == null)
+        {
+            participants = new();
+        }
+        else if (Auth.IsAdmin)
+        {
+            participants = await Db.Participants.ToListAsync();
+        }
+        else
+        {
+            var userId = Auth.CurrentUser.Id;
+
+            var myProjects = await Db.Projects
+                .Include(p => p.Participants)
+                .Where(p => p.OwnerUserId == userId)
+                .ToListAsync();
+
+            var projectParticipantIds = myProjects
+                .SelectMany(p => p.Participants.Select(x => x.Id))
+                .Distinct()
+                .ToList();
+
+            participants = await Db.Participants
+                .Where(p => p.OwnerUserId == userId || projectParticipantIds.Contains(p.Id))
+                .ToListAsync();
+        }
+        if (Auth.CurrentUser == null)
+        {
+            allProjects = new();
+        }
+        else if (Auth.IsAdmin)
+        {
+            allProjects = await Db.Projects.ToListAsync();
+        }
+        else
+        {
+            var userId = Auth.CurrentUser.Id;
+            allProjects = await Db.Projects
+                .Where(p => p.OwnerUserId == userId)
+                .ToListAsync();
+        }
+        comments = await Db.TaskComments.Include(c => c.User).ToListAsync();
+    }
+
+    async Task AddTask()
+    {
+        if (newTask.AssigneeId == null) return;
+
+        newTask.Priority = (TaskPriority)int.Parse(selectedPriority);
+
+        if (!string.IsNullOrEmpty(selectedProjectId) && int.TryParse(selectedProjectId, out int pid))
+            newTask.ProjectId = pid;
+        else
+            newTask.ProjectId = null;
+
+        Db.Tasks.Add(newTask);
+        await Db.SaveChangesAsync();
+
+        if (!string.IsNullOrWhiteSpace(newCommentText) && Auth.CurrentUser != null)
+        {
+            Db.TaskComments.Add(new TaskComment
+            {
+                TaskItemId = newTask.Id,
+                UserId = Auth.CurrentUser.Id,
+                Text = newCommentText,
+                CreatedAt = DateTime.Now
+            });
+            await Db.SaveChangesAsync();
+        }
+
+        await Events.Log($"Создана задача: {newTask.Title}", Auth.CurrentUser?.Login);
+        await Load();
+        newTask = new();
+        selectedPriority = "1";
+        selectedProjectId = "";
+        newCommentText = "";
+
+        showCelebration = true;
+        hidingCelebration = false;
+        StateHasChanged();
+
+        await Task.Delay(2500);
+        hidingCelebration = true;
+        StateHasChanged();
+
+        await Task.Delay(500);
+        showCelebration = false;
+        hidingCelebration = false;
+        StateHasChanged();
+    }
+
+    void StartCommentEdit(TaskComment c)
+    {
+        editingCommentId = c.Id;
+        editingCommentText = c.Text;
+    }
+
+    void CancelCommentEdit()
+    {
+        editingCommentId = null;
+        editingCommentText = "";
+    }
+
+    async Task SaveCommentEdit(TaskComment c)
+    {
+        if (string.IsNullOrWhiteSpace(editingCommentText)) return;
+        c.Text = editingCommentText;
+        await Db.SaveChangesAsync();
+        editingCommentId = null;
+        editingCommentText = "";
+        await Load();
+    }
+
+    async Task DeleteComment(TaskComment c)
+    {
+        Db.TaskComments.Remove(c);
+        await Db.SaveChangesAsync();
+        await Load();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        selfRef?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    string PriorityClass(TaskPriority p) => p switch
+    {
+        TaskPriority.Низкий => "badge-priority-low",
+        TaskPriority.Средний => "badge-priority-mid",
+        TaskPriority.Высокий => "badge-priority-high",
+        TaskPriority.Критический => "badge-priority-crit",
+        _ => ""
+    };
+}

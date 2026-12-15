@@ -1,0 +1,85 @@
+﻿@page "/reports"
+@inject AppDbContext Db
+@inject AuthService Auth
+@rendermode InteractiveServer
+
+<PageTitle>Отчёты</PageTitle>
+<h3>Отчёты по сотрудникам</h3>
+
+<table class="table">
+    <thead>
+        <tr>
+            <th>Сотрудник</th>
+            <th>Всего задач</th>
+            <th>В работе</th>
+            <th>Завершено</th>
+            <th>Просрочено</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var r in rows)
+        {
+            <tr>
+                <td>@r.Name</td>
+                <td>@r.Total</td>
+                <td>@r.InProgress</td>
+                <td>@r.Done</td>
+                <td>@(r.Overdue > 0 ? r.Overdue.ToString() : "—")</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    record Row(string Name, int Total, int InProgress, int Done, int Overdue);
+    List<Row> rows = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Auth.CurrentUser == null)
+        {
+            rows = new();
+            return;
+        }
+
+        var allParticipants = await Db.Participants.ToListAsync();
+        var allTasks = await Db.Tasks.Include(t => t.Project).ToListAsync();
+
+        List<Participant> visibleParticipants;
+
+        if (Auth.IsAdmin)
+        {
+            visibleParticipants = allParticipants;
+        }
+        else
+        {
+            var userId = Auth.CurrentUser.Id;
+
+            var myProjects = await Db.Projects
+                .Include(p => p.Participants)
+                .Where(p => p.OwnerUserId == userId)
+                .ToListAsync();
+
+            var projectParticipantIds = myProjects
+                .SelectMany(p => p.Participants.Select(x => x.Id))
+                .Distinct()
+                .ToList();
+
+            visibleParticipants = allParticipants
+                .Where(p => p.OwnerUserId == userId || projectParticipantIds.Contains(p.Id))
+                .ToList();
+        }
+
+        rows = visibleParticipants.Select(p =>
+        {
+            var pt = allTasks.Where(t => t.AssigneeId == p.Id).ToList();
+            return new Row(
+                p.FullName,
+                pt.Count,
+                pt.Count(t => t.Status == WorkStatus.ВРаботе),
+                pt.Count(t => t.Status == WorkStatus.Завершена),
+                pt.Count(t => t.DueDate < DateTime.Today && t.Status != WorkStatus.Завершена)
+            );
+        }).ToList();
+    }
+}

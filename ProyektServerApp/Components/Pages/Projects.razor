@@ -1,0 +1,256 @@
+﻿@page "/projects"
+@inject AppDbContext Db
+@inject AuthService Auth
+@inject EventService Events
+@rendermode InteractiveServer
+
+<PageTitle>Проекты</PageTitle>
+
+<h3>Проекты</h3>
+
+<div class="card" style="margin-bottom:16px;">
+    <div class="card-header">@(editProject == null ? "Добавить проект" : "Редактировать проект")</div>
+    <EditForm Model="@model" OnValidSubmit="SaveProject">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+            <div class="form-group"><label class="form-label">Название</label><InputText @bind-Value="model.Name" /></div>
+            <div class="form-group"><label class="form-label">Описание</label><InputText @bind-Value="model.Description" /></div>
+            <div class="form-group"><label class="form-label">Дата начала</label><InputDate @bind-Value="model.StartDate" /></div>
+            <div class="form-group"><label class="form-label">Дата окончания</label><InputDate @bind-Value="model.EndDate" /></div>
+            <div class="form-group">
+                <label class="form-label">Статус</label>
+                <InputSelect @bind-Value="model.Status">
+                    <option value="0">Планируется</option>
+                    <option value="1">В работе</option>
+                    <option value="2">Завершен</option>
+                    <option value="3">Приостановлен</option>
+                </InputSelect>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Участники</label>
+
+                <select class="form-control" style="width:100%; margin-bottom:8px;"
+                        @onchange="AddParticipantFromChange">
+                    <option value="0">— выберите участника —</option>
+                    @foreach (var p in availableParticipants)
+                    {
+                        <option value="@p.Id">@p.FullName</option>
+                    }
+                </select>
+
+                @if (selectedParticipants.Any())
+                {
+                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                        @foreach (var p in selectedParticipants)
+                        {
+                            <span style="display:inline-flex; align-items:center; gap:6px; background:var(--accent-soft); color:var(--accent-dark); padding:4px 10px; border-radius:16px; font-size:13px;">
+                                @p.FullName
+                                <button type="button" style="background:none; border:none; color:var(--accent-dark); cursor:pointer; font-weight:700; padding:0;"
+                                        @onclick="() => RemoveParticipant(p)">
+                                    ×
+                                </button>
+                            </span>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="muted" style="font-size:12px; margin:0;">Участники не выбраны</p>
+                }
+            </div>
+        </div>
+        <button type="submit" class="btn">@(editProject == null ? "Создать" : "Сохранить")</button>
+        @if (editProject != null)
+        {
+            <button type="button" class="btn-secondary" style="margin-left:8px;" @onclick="CancelEdit">Отмена</button>
+        }
+    </EditForm>
+</div>
+
+<table class="table">
+    <thead>
+        <tr>
+            <th>Название</th>
+            <th>Статус</th>
+            <th>Даты</th>
+            <th>Задач</th>
+            <th>Участников</th>
+            <th>Прогресс</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var p in projects)
+        {
+            var progress = p.Tasks.Any() ? (int)p.Tasks.Average(t => t.Progress) : 0;
+            <tr>
+                <td>@p.Name</td>
+                <td>@p.Status.ToString().Replace("ВРаботе", "В работе")</td>
+                <td>@p.StartDate.ToString("dd.MM.yyyy") — @(p.EndDate?.ToString("dd.MM.yyyy") ?? "—")</td>
+                <td>@p.Tasks.Count</td>
+                <td>@p.Participants.Count</td>
+                <td>
+                    <div class="progress" style="width:100px;">
+                        <div class="progress-bar" style="width:@(progress)%"></div>
+                    </div>
+                    <span>@progress%</span>
+                </td>
+                <td style="white-space:nowrap;">
+                    <button class="btn-secondary" style="font-size:12px; padding:4px 8px;" @onclick="() => StartEdit(p)">✎</button>
+                    <button class="btn-secondary" style="font-size:12px; padding:4px 8px;" @onclick="() => DeleteProject(p)">🗑</button>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    List<Project> projects = new();
+    List<Participant> allParticipants = new();
+    List<Participant> selectedParticipants = new();
+    ProjectModel model = new();
+    Project? editProject;
+
+    IEnumerable<Participant> availableParticipants =>
+        allParticipants.Where(p => !selectedParticipants.Any(s => s.Id == p.Id));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+    }
+
+    async Task Load()
+    {
+        var all = await Db.Projects
+            .Include(p => p.Tasks)
+            .Include(p => p.Participants)
+            .ToListAsync();
+
+        if (Auth.CurrentUser != null)
+        {
+            projects = Auth.IsAdmin
+                ? all
+                : all.Where(p => p.OwnerUserId == Auth.CurrentUser.Id).ToList();
+        }
+        else
+        {
+            projects = new();
+        }
+
+        if (Auth.CurrentUser == null)
+        {
+            allParticipants = new();
+        }
+        else if (Auth.IsAdmin)
+        {
+            allParticipants = await Db.Participants.ToListAsync();
+        }
+        else
+        {
+            var userId = Auth.CurrentUser.Id;
+
+            var myProjects = await Db.Projects
+                .Include(p => p.Participants)
+                .Where(p => p.OwnerUserId == userId)
+                .ToListAsync();
+
+            var projectParticipantIds = myProjects
+                .SelectMany(p => p.Participants.Select(x => x.Id))
+                .Distinct()
+                .ToList();
+
+            allParticipants = await Db.Participants
+                .Where(p => p.OwnerUserId == userId || projectParticipantIds.Contains(p.Id))
+                .ToListAsync();
+        }
+    }
+
+    void AddParticipantFromChange(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int id) && id > 0)
+            AddParticipant(id);
+    }
+
+    void AddParticipant(int participantId)
+    {
+        var p = allParticipants.FirstOrDefault(x => x.Id == participantId);
+        if (p != null && !selectedParticipants.Any(x => x.Id == p.Id))
+            selectedParticipants.Add(p);
+    }
+
+    void RemoveParticipant(Participant p)
+    {
+        selectedParticipants.RemoveAll(x => x.Id == p.Id);
+    }
+
+    async Task SaveProject()
+    {
+        if (string.IsNullOrWhiteSpace(model.Name)) return;
+
+        if (editProject == null)
+        {
+            var proj = new Project
+            {
+                Name = model.Name,
+                Description = model.Description,
+                StartDate = model.StartDate,
+                EndDate = model.EndDate,
+                Status = (ProjectStatus)model.Status,
+                OwnerUserId = Auth.CurrentUser?.Id,
+                Participants = selectedParticipants.ToList()
+            };
+            Db.Projects.Add(proj);
+        }
+        else
+        {
+            editProject.Name = model.Name;
+            editProject.Description = model.Description;
+            editProject.StartDate = model.StartDate;
+            editProject.EndDate = model.EndDate;
+            editProject.Status = (ProjectStatus)model.Status;
+            editProject.Participants = selectedParticipants.ToList();
+        }
+
+        await Db.SaveChangesAsync();
+        await Load();
+        model = new();
+        selectedParticipants.Clear();
+        editProject = null;
+    }
+
+    void StartEdit(Project p)
+    {
+        editProject = p;
+        model = new ProjectModel
+        {
+            Name = p.Name,
+            Description = p.Description,
+            StartDate = p.StartDate,
+            EndDate = p.EndDate,
+            Status = (int)p.Status
+        };
+        selectedParticipants = p.Participants.ToList();
+    }
+
+    void CancelEdit()
+    {
+        editProject = null;
+        model = new();
+        selectedParticipants.Clear();
+    }
+
+    async Task DeleteProject(Project p)
+    {
+        Db.Projects.Remove(p);
+        await Db.SaveChangesAsync();
+        await Load();
+    }
+
+    public class ProjectModel
+    {
+        public string Name { get; set; } = "";
+        public string? Description { get; set; }
+        public DateTime StartDate { get; set; } = DateTime.Today;
+        public DateTime? EndDate { get; set; }
+        public int Status { get; set; } = 0;
+    }
+}

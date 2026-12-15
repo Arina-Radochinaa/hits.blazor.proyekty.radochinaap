@@ -1,0 +1,102 @@
+﻿@page "/profile"
+@inject AuthService Auth
+@inject IJSRuntime JS
+@rendermode InteractiveServer
+
+<PageTitle>Профиль</PageTitle>
+
+<div class="home-hero" style="padding:24px 28px; margin-bottom:20px; position:relative;">
+    <div style="display:flex; align-items:center; gap:12px;">
+        <a href="/" title="Назад" style="font-size:28px; font-weight:900; color:var(--accent-dark); text-decoration:none; line-height:1;">←</a>
+        <h1 style="font-size:22px; margin:0;">Мой профиль</h1>
+    </div>
+    <p class="home-sub" style="margin:6px 0 0 40px;">
+        Немного информации обо мне
+    </p>
+</div>
+
+<div class="card" style="max-width:620px; margin:0 auto; padding:0; overflow:hidden;">
+    <div style="width:100%; height:180px; background:var(--accent-soft); display:flex; align-items:center; justify-content:center; overflow:hidden;">
+        @if (!string.IsNullOrEmpty(coverUrl))
+        {
+            <img src="@coverUrl" alt="Обложка" style="width:100%; height:100%; object-fit:cover;" />
+        }
+        else
+        {
+            <span class="muted" style="font-size:13px;">Обложка профиля</span>
+        }
+    </div>
+
+    <div style="padding:18px 24px 24px;">
+        <div style="text-align:center; margin-bottom:16px;">
+            <div class="profile-avatar-large" style="margin:0 auto 10px;">
+                @if (!string.IsNullOrEmpty(avatarUrl))
+                {
+                    <img src="@avatarUrl" alt="Фото" style="width:64px; height:64px; border-radius:50%; object-fit:cover;" />
+                }
+                else
+                {
+                    @(Auth.CurrentUser?.Login?.Substring(0, 1).ToUpper())
+                }
+            </div>
+            <div style="font-weight:600; font-size:18px;">@Auth.CurrentUser?.Login</div>
+            <div class="muted" style="font-size:13px;">
+                @(Auth.CurrentUser?.Role == "Admin" ? "Администратор" : "Участник")
+            </div>
+        </div>
+
+        <label class="form-label">О себе</label>
+        <textarea @bind="bio" rows="3" placeholder="Немного о себе..." style="margin-bottom:10px;"></textarea>
+
+        <label class="form-label">Телефон</label>
+        <input @bind="phone" placeholder="+7..." style="margin-bottom:10px;" />
+
+        <label class="form-label">Фото (аватар, URL)</label>
+        <input @bind="avatarUrl" placeholder="https://..." style="margin-bottom:10px;" />
+
+        <label class="form-label">Обложка (URL)</label>
+        <input @bind="coverUrl" placeholder="https://..." style="margin-bottom:14px;" />
+
+        <button class="btn" style="width:100%;" @onclick="SaveProfile">Сохранить</button>
+
+        @if (saved)
+        {
+            <div class="alert alert-success" style="margin-top:12px;">Сохранено ^.^</div>
+        }
+    </div>
+</div>
+
+@code {
+    string bio = "";
+    string phone = "";
+    string avatarUrl = "";
+    string coverUrl = "";
+    bool saved = false;
+
+    string BioKey => $"profile-bio-{Auth.CurrentUser?.Id}";
+    string PhoneKey => $"profile-phone-{Auth.CurrentUser?.Id}";
+    string AvatarKey => $"profile-avatar-{Auth.CurrentUser?.Id}";
+    string CoverKey => $"profile-cover-{Auth.CurrentUser?.Id}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            bio = await JS.InvokeAsync<string>("localStorage.getItem", BioKey) ?? "";
+            phone = await JS.InvokeAsync<string>("localStorage.getItem", PhoneKey) ?? "";
+            avatarUrl = await JS.InvokeAsync<string>("localStorage.getItem", AvatarKey) ?? "";
+            coverUrl = await JS.InvokeAsync<string>("localStorage.getItem", CoverKey) ?? "";
+        }
+        catch { }
+    }
+
+    async Task SaveProfile()
+    {
+        await JS.InvokeVoidAsync("localStorage.setItem", BioKey, bio ?? "");
+        await JS.InvokeVoidAsync("localStorage.setItem", PhoneKey, phone ?? "");
+        await JS.InvokeVoidAsync("localStorage.setItem", AvatarKey, avatarUrl ?? "");
+        await JS.InvokeVoidAsync("localStorage.setItem", CoverKey, coverUrl ?? "");
+        saved = true;
+        StateHasChanged();
+    }
+}

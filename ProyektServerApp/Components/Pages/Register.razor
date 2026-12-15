@@ -1,0 +1,77 @@
+﻿@page "/register"
+@inject AppDbContext Db
+@inject AuthService Auth
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>Регистрация</PageTitle>
+
+<div style="text-align:center; margin-bottom:16px;">
+    <img src="https://i.pinimg.com/originals/4c/15/78/4c1578f8d10a9829bac84d00800388d3.gif"
+         alt="Котик" style="width:140px; border-radius:12px;" />
+</div>
+
+<div class="card" style="max-width: 500px; margin: 0 auto;">
+    <h3>Регистрация</h3>
+
+    @if (!string.IsNullOrEmpty(error))
+    {
+        <div class="alert alert-error">@error</div>
+    }
+
+    <EditForm Model="@model" OnValidSubmit="RegisterUser">
+        <div class="form-group">
+            <label class="form-label">Логин</label>
+            <InputText @bind-Value="model.Login" />
+        </div>
+        <div class="form-group">
+            <label class="form-label">Пароль</label>
+            <InputText @bind-Value="model.Password" type="password" />
+        </div>
+        <button type="submit" class="btn">Зарегистрироваться</button>
+        <a href="login" class="btn btn-secondary" style="margin-left:10px;">Войти</a>
+    </EditForm>
+</div>
+
+@code {
+    RegisterModel model = new();
+    string? error;
+
+    async Task RegisterUser()
+    {
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(model.Login) || string.IsNullOrWhiteSpace(model.Password))
+        {
+            error = "Заполните логин и пароль";
+            return;
+        }
+
+        if (await Db.Users.AnyAsync(u => u.Login == model.Login))
+        {
+            error = "Такой логин уже существует";
+            return;
+        }
+
+        bool isFirst = !await Db.Users.AnyAsync();
+
+        var user = new User
+        {
+            Login = model.Login,
+            PasswordHash = model.Password,
+            Role = isFirst ? "Admin" : "Participant"
+        };
+
+        Db.Users.Add(user);
+        await Db.SaveChangesAsync();
+
+        Auth.Login(user);
+        Nav.NavigateTo("/");
+    }
+
+    public class RegisterModel
+    {
+        public string Login { get; set; } = "";
+        public string Password { get; set; } = "";
+    }
+}

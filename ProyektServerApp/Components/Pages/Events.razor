@@ -1,0 +1,68 @@
+﻿@page "/events"
+@inject AppDbContext Db
+@inject AuthService Auth
+@inject NavigationManager Nav
+@rendermode InteractiveServer
+
+<PageTitle>Лента событий</PageTitle>
+
+<div class="home-hero" style="padding:24px 28px; margin-bottom:20px;">
+    <h1 style="font-size:22px;">Лента событий</h1>
+    <p class="home-sub" style="margin-bottom:0;">
+        Здесь видно, кто что создал и переместил. Сделай паузу — погладь кота.
+    </p>
+</div>
+
+<div style="display:flex; gap:16px; flex-wrap:wrap;">
+    <div class="card" style="flex:2; min-width:300px;">
+        <div class="card-header">Последние действия</div>
+
+        @if (!events.Any())
+        {
+            <p class="muted" style="text-align:center; padding:20px;">
+                Пока тихо. Создай задачу или напиши в чат — события появятся тут.
+            </p>
+        }
+        else
+        {
+            @foreach (var e in events)
+            {
+                <div style="padding:8px 0; border-bottom:1px solid var(--border);">
+                    <b>@e.CreatedAt.ToString("dd.MM HH:mm")</b>
+                    @if (!string.IsNullOrEmpty(e.UserLogin))
+                    {
+                        <span class="muted"> — @e.UserLogin</span>
+                    }
+                    <div>@e.Description</div>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="card" style="flex:1; min-width:220px; text-align:center;">
+        <div class="card-header">Кошачья передышка</div>
+        <img src="https://i.pinimg.com/originals/4c/15/78/4c1578f8d10a9829bac84d00800388d3.gif"
+             alt="Котик" style="width:160px; border-radius:12px; margin:10px 0;" />
+        <p class="muted" style="font-size:13px;">
+            ^.^ Отдохни секунду, посмотри на кота и возвращайся к задачам.
+        </p>
+    </div>
+</div>
+
+@code {
+    List<EventLog> events = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Auth.CurrentUser == null || !Auth.IsAdmin)
+        {
+            Nav.NavigateTo("/");
+            return;
+        }
+
+        events = await Db.EventLogs
+            .OrderByDescending(e => e.CreatedAt)
+            .Take(50)
+            .ToListAsync();
+    }
+}

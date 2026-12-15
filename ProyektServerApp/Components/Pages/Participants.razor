@@ -1,0 +1,91 @@
+﻿@page "/participants"
+@inject AppDbContext Db
+@inject AuthService Auth
+@rendermode InteractiveServer
+
+<PageTitle>Участники</PageTitle>
+
+<h3>Участники</h3>
+
+<div class="card" style="margin-bottom:16px;">
+    <div class="card-header">Пригласить участника</div>
+    <EditForm Model="@newParticipant" OnValidSubmit="AddParticipant">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+            <div class="form-group"><label class="form-label">ФИО</label><InputText @bind-Value="newParticipant.FullName" /></div>
+            <div class="form-group"><label class="form-label">Должность</label><InputText @bind-Value="newParticipant.Position" /></div>
+            <div class="form-group"><label class="form-label">Роль</label><InputText @bind-Value="newParticipant.Role" /></div>
+            <div class="form-group"><label class="form-label">Email</label><InputText @bind-Value="newParticipant.Email" /></div>
+        </div>
+        <button type="submit" class="btn">Пригласить</button>
+    </EditForm>
+</div>
+
+<table class="table">
+    <thead>
+        <tr><th>ФИО</th><th>Должность</th><th>Роль</th><th>Email</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var p in participants)
+        {
+            <tr>
+                <td>@p.FullName</td>
+                <td>@p.Position</td>
+                <td>@p.Role</td>
+                <td>@p.Email</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    List<Participant> participants = new();
+    Participant newParticipant = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+    }
+
+    async Task Load()
+    {
+        if (Auth.CurrentUser == null)
+        {
+            participants = new();
+            return;
+        }
+
+        if (Auth.IsAdmin)
+        {
+            participants = await Db.Participants.ToListAsync();
+            return;
+        }
+
+        var userId = Auth.CurrentUser.Id;
+
+        var myProjects = await Db.Projects
+            .Include(p => p.Participants)
+            .Where(p => p.OwnerUserId == userId)
+            .ToListAsync();
+
+        var projectParticipantIds = myProjects
+            .SelectMany(p => p.Participants.Select(x => x.Id))
+            .Distinct()
+            .ToList();
+
+        participants = await Db.Participants
+            .Where(p => p.OwnerUserId == userId || projectParticipantIds.Contains(p.Id))
+            .ToListAsync();
+    }
+
+    async Task AddParticipant()
+    {
+        if (string.IsNullOrWhiteSpace(newParticipant.FullName)) return;
+
+        newParticipant.OwnerUserId = Auth.CurrentUser?.Id;
+
+        Db.Participants.Add(newParticipant);
+        await Db.SaveChangesAsync();
+        await Load();
+        newParticipant = new();
+    }
+}

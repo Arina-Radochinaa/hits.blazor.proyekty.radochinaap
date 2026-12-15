@@ -1,0 +1,263 @@
+﻿@page "/chats"
+@inject AppDbContext Db
+@inject AuthService Auth
+@inject EventService Events
+@rendermode InteractiveServer
+
+<PageTitle>Чаты</PageTitle>
+
+<div style="display:flex; gap:16px; height: calc(100vh - 160px);">
+    <div class="card" style="width: 300px; flex-shrink:0; overflow-y:auto;">
+        <div class="card-header">Чаты</div>
+
+        <div style="margin-bottom:12px;">
+            <input @bind="newChatName" placeholder="Название чата" style="margin-bottom:6px;" />
+            <input @bind="newChatPassword" type="password" placeholder="Пароль (обязательно)" style="margin-bottom:6px;" />
+            <button class="btn" style="width:100%;" @onclick="CreateChat">+ Новый чат</button>
+
+            @if (!string.IsNullOrEmpty(createError))
+            {
+                <div class="alert alert-error" style="margin-top:8px;">@createError</div>
+            }
+        </div>
+
+        @foreach (var c in visibleChats)
+        {
+            <div class="nav-link @(selectedChat?.Id == c.Id ? "active" : "")"
+                 @onclick="() => SelectChat(c)">
+                # @c.Name 🔒
+            </div>
+        }
+    </div>
+
+    <div class="card" style="flex:1; display:flex; flex-direction:column; overflow:hidden;">
+        @if (selectedChat == null)
+        {
+            <p class="muted">^.^ Выберите чат слева или создайте новый (обязательно с паролем).</p>
+        }
+        else if (!unlocked)
+        {
+            <div class="card-header"># @selectedChat.Name 🔒</div>
+            <p class="muted">Этот чат защищён паролем. Введите пароль, чтобы войти.</p>
+
+            @if (!string.IsNullOrEmpty(error))
+            {
+                <div class="alert alert-error">@error</div>
+            }
+
+            <div style="display:flex; gap:8px; max-width:400px;">
+                <input @bind="enteredPassword" type="password" placeholder="Пароль" />
+                <button class="btn" @onclick="TryUnlock">Войти</button>
+            </div>
+        }
+        else
+        {
+            <div class="card-header"># @selectedChat.Name</div>
+
+            <div style="margin-bottom:10px;">
+                <button class="btn-secondary" style="font-size:12px; padding:4px 8px;" @onclick="() => showInvite = !showInvite">
+                    + Пригласить участника
+                </button>
+
+                @if (showInvite)
+                {
+                    <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+                        @foreach (var u in usersToInvite)
+                        {
+                            <button class="btn-secondary" style="font-size:12px; padding:4px 8px;"
+                                    @onclick="() => InviteUser(u)">
+                                @u.Login
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (!messages.Any())
+            {
+                <p class="muted" style="text-align:center; padding:20px;">^.^ Сообщений пока нет. Напиши первое!</p>
+            }
+
+            <div style="flex:1; overflow-y:auto; margin-bottom:12px;">
+                @foreach (var m in messages)
+                {
+                    <div style="margin-bottom:10px;">
+                        @if (m.User != null)
+                        {
+                            <a href="/user/@m.User.Id" style="font-weight:600; color:var(--accent-dark);">@m.User.Login</a>
+                        }
+                        <span class="muted" style="font-size:12px;"> @m.SentAt.ToString("dd.MM HH:mm")</span>
+                        <div>@m.Text</div>
+                    </div>
+                }
+            </div>
+
+            @if (Auth.IsAuthenticated)
+            {
+                <EditForm Model="@newMessage" OnValidSubmit="SendMessage">
+                    <div style="display:flex; gap:8px;">
+                        <InputText @bind-Value="newMessage.Text" placeholder="Написать сообщение..." />
+                        <button type="submit" class="btn">Отправить</button>
+                    </div>
+                </EditForm>
+            }
+            else
+            {
+                <p class="muted">Войдите, чтобы писать в чат.</p>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    List<Chat> chats = new();
+    Chat? selectedChat;
+    List<ChatMessage> messages = new();
+    ChatMessage newMessage = new();
+    List<User> allUsers = new();
+
+    string newChatName = "";
+    string newChatPassword = "";
+    string enteredPassword = "";
+    string? createError;
+    string? error;
+    bool unlocked = false;
+    bool showInvite = false;
+
+    IEnumerable<Chat> visibleChats =>
+        chats.Where(c => Auth.CurrentUser != null && c.Members.Any(m => m.Id == Auth.CurrentUser.Id));
+
+    IEnumerable<User> usersToInvite =>
+        allUsers.Where(u => selectedChat != null && !selectedChat.Members.Any(m => m.Id == u.Id));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAll();
+    }
+
+    async Task LoadAll()
+    {
+        chats = await Db.Chats.Include(c => c.Members).ToListAsync();
+        allUsers = await Db.Users.ToListAsync();
+    }
+
+    async Task SelectChat(Chat c)
+    {
+        selectedChat = c;
+        error = null;
+        enteredPassword = "";
+        showInvite = false;
+
+        bool isMember = Auth.CurrentUser != null && c.Members.Any(m => m.Id == Auth.CurrentUser.Id);
+        if (isMember)
+        {
+            unlocked = true;
+            await LoadMessages();
+        }
+        else
+        {
+            unlocked = false;
+            messages = new();
+        }
+    }
+
+    async Task TryUnlock()
+    {
+        if (selectedChat == null) return;
+
+        if (enteredPassword == selectedChat.Password)
+        {
+            unlocked = true;
+            error = null;
+
+            if (Auth.CurrentUser != null && !selectedChat.Members.Any(m => m.Id == Auth.CurrentUser.Id))
+            {
+                selectedChat.Members.Add(Auth.CurrentUser);
+                await Db.SaveChangesAsync();
+            }
+
+            await LoadAll();
+            await LoadMessages();
+        }
+        else
+        {
+            error = "Неверный пароль";
+        }
+    }
+
+    async Task LoadMessages()
+    {
+        if (selectedChat == null) return;
+        messages = await Db.ChatMessages
+            .Include(m => m.User)
+            .Where(m => m.ChatId == selectedChat.Id)
+            .OrderBy(m => m.SentAt)
+            .ToListAsync();
+    }
+
+    async Task CreateChat()
+    {
+        createError = null;
+
+        if (string.IsNullOrWhiteSpace(newChatName))
+        {
+            createError = "Введите название чата";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(newChatPassword))
+        {
+            createError = "Пароль обязателен для чата";
+            return;
+        }
+
+        if (Auth.CurrentUser == null)
+        {
+            createError = "Войдите, чтобы создать чат";
+            return;
+        }
+
+        var chat = new Chat
+        {
+            Name = newChatName,
+            Password = newChatPassword,
+            Members = new List<User> { Auth.CurrentUser }
+        };
+
+        Db.Chats.Add(chat);
+        await Db.SaveChangesAsync();
+        await LoadAll();
+
+        newChatName = "";
+        newChatPassword = "";
+        await SelectChat(chat);
+    }
+
+    async Task InviteUser(User u)
+    {
+        if (selectedChat == null) return;
+        if (!selectedChat.Members.Any(m => m.Id == u.Id))
+        {
+            selectedChat.Members.Add(u);
+            await Db.SaveChangesAsync();
+            await LoadAll();
+        }
+    }
+
+    async Task SendMessage()
+    {
+        if (selectedChat == null || !unlocked || !Auth.IsAuthenticated) return;
+        if (string.IsNullOrWhiteSpace(newMessage.Text)) return;
+
+        newMessage.ChatId = selectedChat.Id;
+        newMessage.UserId = Auth.CurrentUser!.Id;
+        newMessage.SentAt = DateTime.Now;
+
+        Db.ChatMessages.Add(newMessage);
+        await Db.SaveChangesAsync();
+        await Events.Log($"Сообщение в чате #{selectedChat.Name}", Auth.CurrentUser.Login);
+
+        newMessage = new();
+        await LoadMessages();
+    }
+}
